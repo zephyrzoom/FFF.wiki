@@ -31,3 +31,38 @@ int main(int argc, char* argv[])
 	printf("%s: main is running with argc=%i\n", argv[0], argc);
 }
 ```
+
+## 在内核中使用crti.o、crtbegin.o、crtend.o和crtn.o
+
+在内核中，你不能使用用户空间的C语言库，不过也许可以使用特定的内核C语言库，或者根本就不能用。编译器会提供crtbegin.o和crtend.o，但是C语言库通常会提供crti.o和crtn.o，在这里自然就无法提供了。内核应该实现他自己的crti.o和crtn.o，即使与用户空间的libc版本完全一致。内核使用-nostdlib（相当于-nodefaultlibs -nostartfiles）参数链接时不会自动链接crt*.o文件，-nostartfiles参数告诉编译器我们自己在crtbegin.o和crtend.o文件中设置程序初始化过程，也就是需要我们手动在命令行添加crti.o、crtbegin.o、crtend.o和crtn.o。由于crti.o和crtn.o文件是我们自己写的，所以直接设置就好，然而crtbegin.o和crtend.o是编译器提供的，我们需要找到文件所在目录，幸好GCC提供了方法。通过
+
+`i686-elf-gcc $CFLAGS -print-file-name=crtbegin.o`
+
+可以打印出crtbegin.o和crtend.o的正确路径（ABI兼容$CFLAGS选项），在makefile中可以这样设置：
+
+```makefile
+CRTBEGIN_OBJ:=$(shell $(CC) $(CFLAGS) -print-file-name=crtbegin.o)
+CRTEND_OBJ:=$(shell $(CC) $(CFLAGS) -print-file-name=crtend.o)
+```
+
+实际构建系统可以这样使用：
+
+```makefile
+OBJS:=foo.o bar.o
+ 
+CRTI_OBJ=crti.o
+CRTBEGIN_OBJ:=$(shell $(CC) $(CFLAGS) -print-file-name=crtbegin.o)
+CRTEND_OBJ:=$(shell $(CC) $(CFLAGS) -print-file-name=crtend.o)
+CRTN_OBJ=crtn.o
+ 
+OBJ_LINK_LIST:=$(CRTI_OBJ) $(CRTBEGIN_OBJ) $(OBJS) $(CRTEND_OBJ) $(CRTN_OBJ)
+INTERNAL_OBJS:=$(CRTI_OBJ) $(OBJS) $(CRTN_OBJ)
+ 
+myos.kernel: $(OBJ_LINK_LIST)
+	$(CC) -o myos.kernel $(OBJ_LINK_LIST) -nostdlib -lgcc
+ 
+clean:
+	rm -f myos.kernel $(INTERNAL_OBJS)
+```
+
+一定记得链接顺序不能错，否则会有奇怪bug。
