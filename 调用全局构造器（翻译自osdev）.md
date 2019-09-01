@@ -201,3 +201,90 @@ func_ptr _fini_array_end[0] __attribute__ ((used, section(".fini_array"), aligne
     crtn.o(.fini_array)
 }
 ```
+
+## CTOR/DTOR
+
+执行全局构造器/析构器的另一种方法是手动执行.ctors/.dtors符号（假设您有自己的ELF加载器，请参考ELF_Tutorial）。 一旦将每个ELF文件加载到内存中，并且所有符号都已解析并重新定位，您就可以使用.ctors/.dtors手动执行全局构造器/析构器（显然，同样适用于.init_array和.fini_array）。 为此，您必须首先找到.ctors/.dtors部分的头：
+
+```c
+for (i = 0; i < ef->ehdr->e_shnum; i++)
+{
+    char name[250];
+    struct elf_shdr *shdr;
+ 
+    ret = elf_section_header(ef, i, &shdr);
+    if (ret != ELF_SUCCESS)
+        return ret;
+ 
+    ret = elf_section_name_string(ef, shdr, &name);
+    if (ret != BFELF_SUCCESS)
+        return ret;
+ 
+    if (strcmp(name, ".ctors") == 0)
+    {
+        ef->ctors = shdr;
+        continue;
+    }
+ 
+    if (strcmp(name, ".dtors") == 0)
+    {
+        ef->dtors = shdr;
+        continue;
+    }
+}
+```
+
+现在您已经拥有.ctors/.dtors节的头，您可以使用以下方法解析每个构造器。 请注意，.ctors/.dtors是一个指针列表（ELF32为32位，ELF64为64位）。 每个函数指针都必将执行。
+
+```c
+typedef void(*ctor_func)(void);
+ 
+for(i = 0; i < ef->ctors->sh_size / sizeof(void *); i++)
+{
+    ctor_func func;
+    elf64_addr sym = 0;
+ 
+    sym = ((elf64_addr *)(ef->file + ef->ctors->sh_offset))[i];
+    func = ef->exec + sym;
+    func();
+ 
+    /* elf->file is the char * that stores the ELF file that your working with. Could be binary or shared library */
+    /* elf->exec is the char * that stores the location in memory that the ELF file have been loaded to, and and reloacted */
+}
+```
+
+如果你在.ctors/.dtors中只有一个条目，不要感到惊讶。 至少在x86_64上，GCC在一组函数中会添加名为_GLOBAL__sub_I_XXX和_GLOBAL__sub_D_XXX的函数，这两个函数实际上会调用_Z41__static_initialization_and_destruction_0ii，然后他再去为你调用每个构造函数。 添加更多全局定义的构造函数/析构函数将导致此函数增长，而不是.ctors/.dtors。
+
+## 稳定性问题
+
+如果不调用GCC提供的构造函数/析构函数，GCC将会在x86_64环境的某些条件下产生段错误。 以此为例：
+
+```c
+class A
+{
+    public: 
+        A() {}
+};
+ 
+A g_a;
+ 
+void foo(void)
+{
+    A *p_a = &g_a;
+    p_a->anything();     // <---- segfault
+}
+```
+
+似乎GCC使用构造函数/析构函数初始化程序不仅仅是调用每个全局类的构造函数/析构函数。 执行.ctors/.dtors中定义的函数不仅初始化所有构造函数/析构函数，而且解析了这些类型的段错误（上面只是解析许多段错误中的一个例子）。 据我所知，当存在全局定义的对象时，GCC也可能创建“.data.rel.ro”，这是GCC需要处理的另一个重定位表。 它被标记为PROGBITS而不是REL/RELA，这意味着ELF加载程序不会为你进行重定位。 相反，执行.ctors中定义的函数将执行_Z41__static_initialization_and_destruction_0ii，它才会为我们执行重定位。
+
+# Clang
+
+注意：由于Clang试图在很大程度上与GCC兼容，因此可以很容易调整。
+
+据我所知，clang不要求你在传递给链接器的对象中指定正确的crt{begin，end}.o，只要指定crt[in].o正确的位置即可。 clang能够输出到许多目标，并不总是有一个可用的crt{begin，end}.o在手边，它似乎以某种方式按需编译。 调用_init似乎也不是必需的。 对_init的额外调用不会执行两次，因此手动调用仍然是安全的。
+
+总之，为了从GCC调整到clang，你只需要从链接器行中取出crt{begin，end}.o就足矣。
+
+# 其他编译器/平台
+
+如果此处未列出你的编译器或系统ABI，则需要手动查阅相应的文档。
