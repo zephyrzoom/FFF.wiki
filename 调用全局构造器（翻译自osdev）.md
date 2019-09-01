@@ -142,3 +142,40 @@ _fini:
 	popq %rbp
 	ret
 ```
+
+## ARM（BPABI）
+
+在这种情况下略有不同，该系统ABI要求使用.init_array和.fini_array段，而不是.init和.fini段，也就是说跨平台编译器提供的crtbegin.o和crtend.o不会插入到.init和.fini段中，如果依然按照Intel/AMD系统的方式，会造成_init和_fini函数是空的。你的交叉编译器实际上默认会提供crti.o和crtn.o对象，但是受到ABI影响，_init和_fini函数不会执行任何操作。
+
+解决办法是要你自己把crti.o插入到.init_array段并把crtn.o插入到.fini_array段。本例中可以用C来写crti.o和crtn.o，因为我们肯定会写完整的函数，这些文件会像内核的其他文件一样编译使用。
+
+```c
+/* crti.c for ARM - BPABI - use -std=c99 */
+typedef void (*func_ptr)(void);
+ 
+extern func_ptr _init_array_start[0], _init_array_end[0];
+extern func_ptr _fini_array_start[0], _fini_array_end[0];
+ 
+void _init(void)
+{
+	for ( func_ptr* func = _init_array_start; func != _init_array_end; func++ )
+		(*func)();
+}
+ 
+void _fini(void)
+{
+	for ( func_ptr* func = _fini_array_start; func != _fini_array_end; func++ )
+		(*func)();
+}
+ 
+func_ptr _init_array_start[0] __attribute__ ((used, section(".init_array"), aligned(sizeof(func_ptr)))) = { };
+func_ptr _fini_array_start[0] __attribute__ ((used, section(".fini_array"), aligned(sizeof(func_ptr)))) = { };
+```
+
+```c
+/* crtn.c for ARM - BPABI - use -std=c99 */
+typedef void (*func_ptr)(void);
+ 
+func_ptr _init_array_end[0] __attribute__ ((used, section(".init_array"), aligned(sizeof(func_ptr)))) = { };
+func_ptr _fini_array_end[0] __attribute__ ((used, section(".fini_array"), aligned(sizeof(func_ptr)))) = { };
+```
