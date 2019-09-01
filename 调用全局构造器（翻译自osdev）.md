@@ -179,3 +179,25 @@ typedef void (*func_ptr)(void);
 func_ptr _init_array_end[0] __attribute__ ((used, section(".init_array"), aligned(sizeof(func_ptr)))) = { };
 func_ptr _fini_array_end[0] __attribute__ ((used, section(".fini_array"), aligned(sizeof(func_ptr)))) = { };
 ```
+
+另外，如果你使用构造器/析构器的优先级，编译器将会优先附加在段名上，连接器脚本会对他们进行排序，因此你必须添加下面的链接器脚本。注意我们必须特别处理crtio.o和crtn.o，因为我们需要按正确顺序放置符号。或者，可以从链接脚本自己设置这些符号_init_array_start、_init_array_end、_fini_array_start、_fini_array_end。
+
+```ld
+/* Include the list of initialization functions sorted. */
+.init_array :
+{
+    crti.o(.init_array)
+    KEEP (*(SORT(EXCLUDE_FILE(crti.o crtn.o) .init_array.*)))
+    KEEP (*(EXCLUDE_FILE(crti.o crtn.o) .init_array))
+    crtn.o(.init_array)
+}
+
+/* Include the list of termination functions sorted. */
+.fini_array :
+{
+    crti.o(.fini_array)
+    KEEP (*(SORT(EXCLUDE_FILE(crti.o crtn.o) .fini_array.*)))
+    KEEP (*(EXCLUDE_FILE(crti.o crtn.o) .fini_array))
+    crtn.o(.fini_array)
+}
+```
