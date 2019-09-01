@@ -66,3 +66,79 @@ clean:
 ```
 
 一定记得链接顺序不能错，否则会有奇怪bug。
+
+然后内核的_init和_fini函数会被链接到boot.o（或者其他名字的内核主程序）中，然后才会把控制权传给kernel_main（名字而已），请注意此时内核可能根本没有完成初始化，此时你只能在全局构造器中做一些操作。另外，_fini函数可能永远都不会执行，因为操作系统还会一直执行，而当操作系统关掉时，再去执行他根据没有价值，直接重置处理器就行了。可能在初始化的时候去设置一个kernel_early_main的函数来初始化堆、日志和其他内核功能更有价值，那么boot.o可以调用kernel_early_main，再调用_init，最后调用kernel_main。这个类似于用户空间的工作方式，crt0.o调用_initialize_c_library，再调用_init，最后调用exit(main(argc,argv))。
+
+## 在用户空间使用crti.o、crtbegin.o、crtend.o和crtn.o
+
+在用户空间使用很简单，编译器会自动按照正确的顺序链接他们，编译器始终会提供crtbegin.o和crtend.o，你的C语言库会提供crt0.o、crti.o和crtn.o，如果你选择特定系统的编译器工具链，可能需要修改程序入口名称（通常是_start），修改crt*.o文件的路径，甚至通过设置STARTFILE_SPEC和ENDFILE_SPEC来修改使用的文件名和链接顺序。当你创建用户空间时，值得去创建一个特定系统的编译工具链，因为他能让你精确的控制这些所有过程。
+
+## x86（32-bit）
+在x86平台实现很容易，你只需定义两个函数，crti.o和crtn.o，然后在你的C语言库或者内核使用。你接下来就可以调用_init执行初始化操作，调用_fini执行销毁操作（一般在crt0.o或者my-kernel-boot-object.o完成）
+
+```asm
+/* x86 crti.s */
+.section .init
+.global _init
+.type _init, @function
+_init:
+	push %ebp
+	movl %esp, %ebp
+	/* gcc will nicely put the contents of crtbegin.o's .init section here. */
+
+.section .fini
+.global _fini
+.type _fini, @function
+_fini:
+	push %ebp
+	movl %esp, %ebp
+	/* gcc will nicely put the contents of crtbegin.o's .fini section here. */
+```
+
+```asm
+/* x86 crtn.s */
+.section .init
+	/* gcc will nicely put the contents of crtend.o's .init section here. */
+	popl %ebp
+	ret
+
+.section .fini
+	/* gcc will nicely put the contents of crtend.o's .fini section here. */
+	popl %ebp
+	ret
+```
+
+## x86_64（64-bit）
+x86_64平台的系统ABI与32位类似，我们只需提供头和尾函数，即crti.o和crtn.o，其他的有编译器来插入，即用crtbegin.o和crtend.o插入_init和_fini函数。
+
+```asm
+/* x86_64 crti.s */
+.section .init
+.global _init
+.type _init, @function
+_init:
+	push %rbp
+	movq %rsp, %rbp
+	/* gcc will nicely put the contents of crtbegin.o's .init section here. */
+
+.section .fini
+.global _fini
+.type _fini, @function
+_fini:
+	push %rbp
+	movq %rsp, %rbp
+	/* gcc will nicely put the contents of crtbegin.o's .fini section here. */
+```
+
+```asm
+* x86_64 crtn.s */
+.section .init
+	/* gcc will nicely put the contents of crtend.o's .init section here. */
+	popq %rbp
+	ret
+
+.section .fini
+	/* gcc will nicely put the contents of crtend.o's .fini section here. */
+	popq %rbp
+	ret
+```
